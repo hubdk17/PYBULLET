@@ -21,6 +21,10 @@ from gym_pybullet_drones.sar.planner import LawnMowerPlanner
 from gym_pybullet_drones.sar.mission import MissionManager
 from gym_pybullet_drones.sar.camera import FollowCamera
 from gym_pybullet_drones.sar.hud import HUD
+from gym_pybullet_drones.sar.lidar import LiDAR
+from gym_pybullet_drones.sar.obstacle_manager import ObstacleManager
+from gym_pybullet_drones.sar.obstacle_avoider import ObstacleAvoider
+from gym_pybullet_drones.sar.probability_visualizer import ProbabilityVisualizer
 
 
 ################################################################################
@@ -80,6 +84,14 @@ def run(
     )
 
     PYB_CLIENT = env.getPyBulletClient()
+
+    ###############################################################
+    # Obstacles
+    ###############################################################
+
+    obstacles = ObstacleManager()
+
+    obstacles.build_world()
 
     ####################################################################
     # Controller
@@ -143,10 +155,22 @@ def run(
     )
 
     ####################################################################
-    # Camera + HUD
+    # Sensors + Camera + HUD
     ####################################################################
 
     camera = FollowCamera()
+
+    lidar = LiDAR(
+        num_rays=32,
+        max_distance=2.5,
+        visualize=True
+    )
+
+    avoider = ObstacleAvoider()
+
+    probability_visualizer = ProbabilityVisualizer(
+        mission.get_probability_map()
+    )
 
     hud = HUD()
 
@@ -176,10 +200,27 @@ def run(
         drone_position = state[0:3]
 
         ###############################################################
+        # LiDAR scan
+        ###############################################################
+
+        lidar_distances = lidar.scan(drone_position)
+
+        ###############################################################
         # Ask mission manager where to fly next
         ###############################################################
 
-        target = mission.update(drone_position)
+        mission_target = mission.update(drone_position)
+
+        ###############################################################
+        # Obstacle avoidance
+        ###############################################################
+
+        target = avoider.avoid(
+            drone_position=drone_position,
+            mission_target=mission_target,
+            lidar_distances=lidar_distances
+        )
+
         ###############################################################
         # PID Controller
         ###############################################################
@@ -228,6 +269,12 @@ def run(
             mission,
             drone_position
         )
+
+        ###############################################################
+        # Probability Visualization
+        ###############################################################
+
+        probability_visualizer.update()
 
         ###############################################################
         # Draw victim labels

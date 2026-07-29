@@ -211,3 +211,8 @@ class MissionManager:
             f"Battery: {self.battery_level():.1f}% | "
             f"Planner: {self.planner_mode()}"
         )
+    ##################################################################
+
+    def get_probability_map(self):
+
+        return self.probability_map
