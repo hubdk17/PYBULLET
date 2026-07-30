@@ -71,7 +71,9 @@ class DroneCamera:
 
             view,
 
-            projection
+            projection,
+
+            flags=p.ER_SEGMENTATION_MASK_OBJECT_AND_LINKINDEX
 
         )
 

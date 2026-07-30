@@ -41,6 +41,8 @@ class SARRLEnv(gym.Env):
         self.camera_fig = None
         self.camera_ax = None
         self.camera_im = None
+        self.target_detected = False
+        self.detected_target_position = None
 
         self.action_space = spaces.Box(
             low=-1.0,
@@ -54,7 +56,10 @@ class SARRLEnv(gym.Env):
             "velocity": spaces.Box(-10, 10, (3,), dtype=np.float32),
             "attitude": spaces.Box(-10, 10, (3,), dtype=np.float32),
             "lidar": spaces.Box(0, 5, (32,), dtype=np.float32),
-            "camera": spaces.Box(0, 255, (480, 640, 4), dtype=np.uint8)
+            "camera": spaces.Box(0, 255, (480, 640, 4), dtype=np.uint8),
+            "seg": spaces.Box(-1, 1000, (480, 640), dtype=np.int32),
+            "target_detected": spaces.Box(0.0, 1.0, (1,), dtype=np.float32),
+            "target_position": spaces.Box(-10, 10, (3,), dtype=np.float32)
         })
 
     ##################################################
@@ -68,8 +73,13 @@ class SARRLEnv(gym.Env):
         self.reward.reset()
         self.termination.reset()
 
+        self.target_detected = False
+        self.detected_target_position = None
+
         observation = self.observation_builder.build(self.state)
         self.camera_image = observation.get("camera")
+        observation["target_detected"] = np.array([0.0], dtype=np.float32)
+        observation["target_position"] = np.zeros(3, dtype=np.float32)
 
         return observation, {}
 
@@ -98,6 +108,10 @@ class SARRLEnv(gym.Env):
 
         observation = self.observation_builder.build(self.state)
         self.camera_image = observation.get("camera")
+        self._detect_target(observation)
+
+        observation["target_detected"] = np.array([1.0], dtype=np.float32) if self.target_detected else np.array([0.0], dtype=np.float32)
+        observation["target_position"] = self.detected_target_position.astype(np.float32) if self.detected_target_position is not None else np.zeros(3, dtype=np.float32)
 
         collision = False
         victim_found = False
@@ -114,6 +128,36 @@ class SARRLEnv(gym.Env):
         )
 
         return observation, reward, terminated, False, {}
+
+    ##################################################
+
+    def _detect_target(self, observation):
+
+        if self.target_detected:
+            return
+
+        seg = observation.get("seg")
+        if seg is None:
+            return
+
+        target_ids = self.world.get_target_body_ids()
+        if len(target_ids) == 0:
+            return
+
+        seg_ids = np.asarray(seg, dtype=np.int32)
+        seg_ids = np.bitwise_and(seg_ids, 0xFFFFFF)
+        mask = np.isin(seg_ids, target_ids)
+
+        if np.any(mask):
+            detected_ids = np.unique(seg_ids[mask])
+            detected_ids = [int(i) for i in detected_ids if int(i) in target_ids]
+            if len(detected_ids) > 0:
+                self.target_detected = True
+                detected_id = detected_ids[0]
+                target_positions = self.world.get_target_positions()
+                target_index = target_ids.index(detected_id)
+                self.detected_target_position = np.asarray(target_positions[target_index], dtype=np.float32)
+                print(f"[INFO] Detected ball target object with body id={detected_id} at {self.detected_target_position}")
 
     ##################################################
 

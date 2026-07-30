@@ -28,7 +28,7 @@ class ObservationBuilder:
         attitude = state[7:10].astype(np.float32)
 
         lidar = self.lidar.read(position)
-        camera_rgb, _, _ = self.camera.capture(
+        camera_rgb, _, camera_seg = self.camera.capture(
             position,
             rpy=attitude,
             mode=self.camera_mode
@@ -39,5 +39,6 @@ class ObservationBuilder:
             "velocity": velocity,
             "attitude": attitude,
             "lidar": lidar.astype(np.float32),
-            "camera": np.asarray(camera_rgb, dtype=np.uint8)
+            "camera": np.asarray(camera_rgb, dtype=np.uint8),
+            "seg": np.asarray(camera_seg, dtype=np.int32)
         }

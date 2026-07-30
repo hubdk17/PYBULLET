@@ -13,24 +13,35 @@ print("[INFO] Starting SAR-RL demo with camera_mode=", camera_mode)
 print("[INFO] Press D, T, or S in the drone camera window to switch views.")
 
 obs, info = env.reset()
+found_target = False
 
 for i in range(5000):
 
-    if i < 40:
-        action = np.array([0.0, 0.0, 1.0, 0.0], dtype=np.float32)  # strong climb
-    elif i < 140:
-        action = np.array([1.0, 0.0, 0.2, 0.3], dtype=np.float32)  # forward with yaw turn
-    elif i < 260:
-        angle = 0.12 * (i - 140)
+    if obs.get("target_detected", np.array([0.0], dtype=np.float32))[0] > 0.5:
+        if not found_target:
+            print("[INFO] Target detected, switching from exploration to target-seeking mode")
+            found_target = True
+
+        current_position = obs["position"]
+        target_position = obs["target_position"]
+        current_yaw = obs["attitude"][2]
+        delta = target_position - current_position
+        desired_heading = np.arctan2(delta[1], delta[0])
+        yaw_error = ((desired_heading - current_yaw + np.pi) % (2 * np.pi)) - np.pi
+
         action = np.array([
-            0.7 * np.cos(angle),
-            0.7 * np.sin(angle),
-            0.0,
-            0.5
+            np.clip(np.tanh(delta[0] * 0.75), -1.0, 1.0),
+            np.clip(np.tanh(delta[1] * 0.75), -1.0, 1.0),
+            np.clip(np.tanh(delta[2] * 2.0), -0.8, 0.8),
+            np.clip(yaw_error * 0.6, -1.0, 1.0)
         ], dtype=np.float32)
-        action = np.clip(action, -1.0, 1.0)
     else:
-        action = np.array([0.0, 0.0, 0.0, 0.5], dtype=np.float32)
+        action = np.array([
+            np.random.uniform(-1.0, 1.0),
+            np.random.uniform(-1.0, 1.0),
+            np.random.uniform(-0.2, 0.2),
+            np.random.uniform(-0.6, 0.6)
+        ], dtype=np.float32)
 
     obs, reward, terminated, truncated, info = env.step(action)
 
