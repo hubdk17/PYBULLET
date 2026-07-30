@@ -1,222 +1,106 @@
 """
-decision_engine.py
+Decision Engine
+---------------
+Research basis: NATO UAV Paper (2502.20326) - centralized decision-making
+paradigm; "This is the ONLY module allowed to output final mission
+actions" (uploaded DecisionEngine docstring); confidence-weighted fusion
+of evidence (Step 4 of the uploaded pipeline).
 
-Mission decision engine for the SAR simulator.
+Adaptation for continuous navigation (not from the paper): the uploaded
+engine fuses discrete ActionType votes via FusionEngine.fuse(). A
+single drone flying continuous waypoints doesn't have discrete actions
+to vote on, so this fuses proposed 3D goal positions instead -- a
+confidence-weighted average, with a priority pre-emption path so an
+urgent single source (e.g. mission has just spotted a victim) isn't
+diluted by an average the way a plain vote would dilute it.
 
-Responsible for deciding:
-
-TAKEOFF
-SEARCH
-INVESTIGATE
-RESCUE
-RETURN_HOME
-LAND
+This module never computes motor commands, PID targets, or obstacle
+avoidance -- it only decides *where the mission wants to go next*.
+That's then passed through MissionReasoner and SafetyManager before
+the Navigator turns it into an executable position.
 """
+from __future__ import annotations
 
-from enum import Enum
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
+
 import numpy as np
 
+from .context import MissionContext
+from .evidence import NavigationEvidence
 
-class MissionState(Enum):
 
-    TAKEOFF = 0
-    SEARCH = 1
-    INVESTIGATE = 2
-    RESCUE = 3
-    RETURN_HOME = 4
-    LAND = 5
-    COMPLETE = 6
+@dataclass
+class DecisionGoal:
+    """Final fused navigation objective. Position only -- no velocity/motor
+    commands belong here; that's the Navigator's job."""
+    position: np.ndarray
+    confidence: float
+    reason: str
+    source: str = "DecisionEngine"
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
 
 class DecisionEngine:
+    """The only module allowed to decide the drone's navigation objective."""
 
-    def __init__(self,
-                 home_position,
-                 rescue_distance=0.35,
-                 battery_return_level=20):
+    def __init__(self, confidence_threshold: float = 0.3, preempt_priority: float = 0.9):
+        self.confidence_threshold = confidence_threshold
+        self.preempt_priority = preempt_priority
+        self._latest: Optional[DecisionGoal] = None
 
-        self.state = MissionState.TAKEOFF
+    def make_decision(
+        self,
+        evidence: Dict[str, NavigationEvidence],
+        context: MissionContext,
+    ) -> DecisionGoal:
+        # Only evidence that actually proposes a goal competes here.
+        # LiDAR/Camera/Battery evidence feed MissionReasoner/SafetyManager
+        # instead of voting on a position directly.
+        candidates = [
+            ev for ev in evidence.values()
+            if ev.goal_position is not None and ev.confidence >= self.confidence_threshold
+        ]
 
-        self.home = np.array(home_position)
-
-        self.current_target = None
-
-        self.current_victim = None
-
-        self.rescue_distance = rescue_distance
-
-        self.battery_return_level = battery_return_level
-
-    ##################################################################
-
-    def distance(self, a, b):
-
-        return np.linalg.norm(np.array(a) - np.array(b))
-
-    ##################################################################
-
-    def update(self,
-               drone_position,
-               planner_target,
-               victims,
-               battery_level):
-
-        ##################################################################
-        # TAKEOFF
-        ##################################################################
-
-        if self.state == MissionState.TAKEOFF:
-
-            if drone_position[2] > 0.75:
-
-                self.state = MissionState.SEARCH
-
-            return planner_target
-
-        ##################################################################
-        # SEARCH
-        ##################################################################
-
-        if self.state == MissionState.SEARCH:
-
-            if battery_level <= self.battery_return_level:
-
-                self.state = MissionState.RETURN_HOME
-
-                return self.home
-
-            nearest = self.find_nearest_unrescued(
-                drone_position,
-                victims
+        if not candidates:
+            goal = DecisionGoal(
+                position=np.array(context.position, dtype=float),
+                confidence=0.0,
+                reason="No evidence proposed a goal above threshold; holding position",
             )
+            self._latest = goal
+            return goal
 
-            if nearest is not None:
-
-                self.current_victim = nearest
-
-                self.state = MissionState.INVESTIGATE
-
-                return nearest.position
-
-            return planner_target
-
-        ##################################################################
-        # INVESTIGATE
-        ##################################################################
-
-        if self.state == MissionState.INVESTIGATE:
-
-            if self.current_victim is None:
-
-                self.state = MissionState.SEARCH
-
-                return planner_target
-
-            if self.distance(
-                    drone_position,
-                    self.current_victim.position
-            ) < self.rescue_distance:
-
-                self.state = MissionState.RESCUE
-
-            return self.current_victim.position
-
-        ##################################################################
-        # RESCUE
-        ##################################################################
-
-        if self.state == MissionState.RESCUE:
-
-            if self.current_victim is not None:
-
-                self.current_victim.rescue()
-
-            self.current_victim = None
-
-            if battery_level <= self.battery_return_level:
-
-                self.state = MissionState.RETURN_HOME
-
-                return self.home
-
-            self.state = MissionState.SEARCH
-
-            return planner_target
-
-        ##################################################################
-        # RETURN HOME
-        ##################################################################
-
-        if self.state == MissionState.RETURN_HOME:
-
-            if self.distance(
-                    drone_position,
-                    self.home
-            ) < 0.3:
-
-                self.state = MissionState.LAND
-
-            return self.home
-
-        ##################################################################
-        # LAND
-        ##################################################################
-
-        if self.state == MissionState.LAND:
-
-            target = self.home.copy()
-
-            target[2] = 0.05
-
-            if drone_position[2] < 0.1:
-
-                self.state = MissionState.COMPLETE
-
-            return target
-
-        ##################################################################
-        # COMPLETE
-        ##################################################################
-
-        return self.home
-
-    ##################################################################
-
-    def find_nearest_unrescued(
-            self,
-            drone_position,
-            victims
-    ):
-
-        candidates = []
-
-        for victim in victims:
-
-            if victim.rescued:
-                continue
-
-            d = self.distance(
-                drone_position,
-                victim.position
+        # A single high-priority source (victim just spotted, frontier
+        # urgently needs re-planning) can pre-empt the weighted vote.
+        top = max(candidates, key=lambda e: e.priority)
+        if top.priority >= self.preempt_priority:
+            goal = DecisionGoal(
+                position=np.asarray(top.goal_position, dtype=float),
+                confidence=top.confidence,
+                reason=top.reason,
+                source=top.source,
+                metadata={"fusion_method": "priority_preempt", "num_sources": len(candidates)},
             )
+            self._latest = goal
+            return goal
 
-            candidates.append((d, victim))
+        weights = np.array([c.confidence for c in candidates], dtype=float)
+        positions = np.array([c.goal_position for c in candidates], dtype=float)
+        fused_position = np.average(positions, axis=0, weights=weights)
+        fused_confidence = float(np.mean(weights))
+        reason = "Confidence-weighted fusion of: " + ", ".join(
+            f"{c.source}({c.confidence:.2f})" for c in candidates
+        )
 
-        if len(candidates) == 0:
-            return None
+        goal = DecisionGoal(
+            position=fused_position,
+            confidence=fused_confidence,
+            reason=reason,
+            metadata={"fusion_method": "confidence_weighted_average", "num_sources": len(candidates)},
+        )
+        self._latest = goal
+        return goal
 
-        candidates.sort(key=lambda x: x[0])
-
-        return candidates[0][1]
-
-    ##################################################################
-
-    def mission_complete(self):
-
-        return self.state == MissionState.COMPLETE
-
-    ##################################################################
-
-    def state_name(self):
-
-        return self.state.name
+    def get_final_decision(self) -> Optional[DecisionGoal]:
+        return self._latest
