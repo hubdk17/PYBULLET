@@ -63,22 +63,38 @@ class DroneCamera:
 
         )
 
-        _,_,rgb,depth,seg = p.getCameraImage(
+        try:
+            _,_,rgb,depth,seg = p.getCameraImage(
 
-            self.width,
+                self.width,
 
-            self.height,
+                self.height,
 
-            view,
+                view,
 
-            projection,
+                projection,
 
-            flags=p.ER_SEGMENTATION_MASK_OBJECT_AND_LINKINDEX
+                flags=p.ER_SEGMENTATION_MASK_OBJECT_AND_LINKINDEX
 
-        )
+            )
+        except Exception:
+            rgb = np.zeros((self.height * self.width * 4,), dtype=np.uint8)
+            depth = np.zeros((self.height * self.width,), dtype=np.float32)
+            seg = np.zeros((self.height * self.width,), dtype=np.int32)
 
-        rgb = np.reshape(rgb, (self.height, self.width, 4))
-        depth = np.reshape(depth, (self.height, self.width))
-        seg = np.reshape(seg, (self.height, self.width))
+        rgb_arr = np.asarray(rgb, dtype=np.uint8)
+        depth_arr = np.asarray(depth, dtype=np.float32)
+        seg_arr = np.asarray(seg, dtype=np.int32)
+
+        if rgb_arr.size != self.height * self.width * 4:
+            rgb_arr = np.zeros((self.height * self.width * 4,), dtype=np.uint8)
+        if depth_arr.size != self.height * self.width:
+            depth_arr = np.zeros((self.height * self.width,), dtype=np.float32)
+        if seg_arr.size != self.height * self.width:
+            seg_arr = np.zeros((self.height * self.width,), dtype=np.int32)
+
+        rgb = np.reshape(rgb_arr, (self.height, self.width, 4))
+        depth = np.reshape(depth_arr, (self.height, self.width))
+        seg = np.reshape(seg_arr, (self.height, self.width))
 
         return rgb, depth, seg

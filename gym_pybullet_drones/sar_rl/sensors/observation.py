@@ -10,11 +10,12 @@ from gym_pybullet_drones.sar_rl.sensors.camera import DroneCamera
 
 class ObservationBuilder:
 
-    def __init__(self, camera_mode="drone"):
+    def __init__(self, camera_mode="drone", include_camera=True):
 
         self.lidar = LidarSensor()
         self.camera = DroneCamera()
         self.camera_mode = camera_mode
+        self.include_camera = include_camera
 
     ##################################################
 
@@ -28,17 +29,20 @@ class ObservationBuilder:
         attitude = state[7:10].astype(np.float32)
 
         lidar = self.lidar.read(position)
-        camera_rgb, _, camera_seg = self.camera.capture(
-            position,
-            rpy=attitude,
-            mode=self.camera_mode
-        )
-
-        return {
+        observation = {
             "position": position,
             "velocity": velocity,
             "attitude": attitude,
             "lidar": lidar.astype(np.float32),
-            "camera": np.asarray(camera_rgb, dtype=np.uint8),
-            "seg": np.asarray(camera_seg, dtype=np.int32)
         }
+
+        if self.include_camera:
+            camera_rgb, _, camera_seg = self.camera.capture(
+                position,
+                rpy=attitude,
+                mode=self.camera_mode
+            )
+            observation["camera"] = np.asarray(camera_rgb, dtype=np.uint8)
+            observation["seg"] = np.asarray(camera_seg, dtype=np.int32)
+
+        return observation

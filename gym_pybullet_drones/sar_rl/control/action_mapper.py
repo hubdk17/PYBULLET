@@ -73,7 +73,7 @@ class ActionMapper:
 
         if np.any(np.abs(action) > 1.0):
             print(f"[WARN] ActionMapper received action outside [-1,1]: {action}")
-        if np.linalg.norm(action) > 1e-3:
+        if DEBUG_ACTION_MAPPER and np.linalg.norm(action) > 1e-3:
             print(f"[DEBUG] ActionMapper map action={action} current_position={current_position} current_rpy={current_rpy} target={target} target_rpy={target_rpy}")
 
         return target, target_rpy

@@ -25,7 +25,9 @@ class Termination:
 
         observation,
 
-        victim_found=False
+        victim_found=False,
+
+        collision=False
 
     ):
 
@@ -46,6 +48,14 @@ class Termination:
         ##################################################
 
         if position[2] < 0.05:
+
+            return True
+
+        ##################################################
+        # Obstacle collision
+        ##################################################
+
+        if collision:
 
             return True
 

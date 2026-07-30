@@ -16,7 +16,11 @@ class Simulator:
 
     ##########################################################
 
-    def __init__(self):
+    def __init__(self, gui=None, record=None, obstacles=None):
+
+        gui = GUI if gui is None else bool(gui)
+        record = RECORD if record is None else bool(record)
+        obstacles = OBSTACLES if obstacles is None else bool(obstacles)
 
         self.env = CtrlAviary(
             drone_model=DRONE_MODEL,
@@ -26,9 +30,9 @@ class Simulator:
             physics=PHYSICS,
             pyb_freq=SIM_FREQ,
             ctrl_freq=CTRL_FREQ,
-            gui=GUI,
-            record=RECORD,
-            obstacles=OBSTACLES,
+            gui=gui,
+            record=record,
+            obstacles=obstacles,
             user_debug_gui=False
         )
 
@@ -62,10 +66,17 @@ class Simulator:
             target_rpy=target_rpy if target_rpy is not None else np.array([0.0, 0.0, 0.0], dtype=np.float32)
         )
 
-        print("Target:", target_position, "target_rpy:", target_rpy)
-        print("RPM:", rpm)
+        if DEBUG_SIMULATOR:
+            print("Target:", target_position, "target_rpy:", target_rpy)
+            print("RPM:", rpm)
 
         self.action[0] = rpm
+
+    ##########################################################
+
+    def drone_body_id(self):
+
+        return int(self.env.getDroneIds()[0])
     
     ##########################################################
 
